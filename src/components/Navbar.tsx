@@ -6,16 +6,19 @@ import { usePathname } from "next/navigation";
 import type { KeyboardEvent } from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import DonationDialog from "@/components/DonationDialog";
+import DonationPrompt from "@/components/DonationPrompt";
 import LocaleSwitcher from "@/components/LocaleSwitcher";
 import NavIcon from "@/components/NavIcon";
 import { isNavigationPathCurrent } from "@/lib/navigation";
 import type { DonationContent } from "@/types/donation";
+import type { DonationPromptContent } from "@/types/donationPrompt";
 import type { Locale } from "@/types/locale";
 import type { NavigationContent } from "@/types/navigation";
 
 type NavbarProps = {
   content: NavigationContent;
   donationContent: DonationContent;
+  donationPromptContent: DonationPromptContent;
   locale: Locale;
 };
 
@@ -61,15 +64,16 @@ function getLinkClasses(
   ].join(" ");
 }
 
-export default function Navbar({ content, donationContent, locale }: NavbarProps) {
+export default function Navbar({ content, donationContent, donationPromptContent, locale }: NavbarProps) {
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
   const [isDonationOpen, setIsDonationOpen] = useState(false);
+  const [hasDonationStarted, setHasDonationStarted] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
   const desktopDonationButtonRef = useRef<HTMLButtonElement>(null);
   const headerRef = useRef<HTMLElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
-  const donationTriggerRef = useRef<"desktop" | "mobile">("desktop");
+  const donationTriggerRef = useRef<"desktop" | "mobile" | "prompt">("desktop");
   const isAseelPendingRef = useRef(false);
   const hasAseelFailedRef = useRef(false);
   const menuId = useId();
@@ -123,7 +127,6 @@ export default function Navbar({ content, donationContent, locale }: NavbarProps
 
   useEffect(() => {
     let activeIframe: HTMLIFrameElement | null = null;
-    let closeButton: HTMLButtonElement | null = null;
     let pendingTimeout: number | undefined;
     const previousInert = new Map<HTMLElement, boolean>();
 
@@ -152,6 +155,7 @@ export default function Navbar({ content, donationContent, locale }: NavbarProps
     }
 
     function activateFallback() {
+      setHasDonationStarted(true);
       hasAseelFailedRef.current = true;
       isAseelPendingRef.current = false;
       clearPendingTimeout();
@@ -191,8 +195,6 @@ export default function Navbar({ content, donationContent, locale }: NavbarProps
       if (hasAseelFailedRef.current && (iframe || wrapper)) {
         iframe?.remove();
         wrapper?.remove();
-        closeButton?.remove();
-        closeButton = null;
         activeIframe = null;
         restoreBackground();
         closePopup();
@@ -201,12 +203,9 @@ export default function Navbar({ content, donationContent, locale }: NavbarProps
 
       if (
         activeIframe &&
-        (!activeIframe.isConnected || !wrapper?.contains(activeIframe) ||
-          !closeButton?.isConnected || closeButton.parentElement !== wrapper)
+        (!activeIframe.isConnected || !wrapper?.contains(activeIframe))
       ) {
         activeIframe = null;
-        closeButton?.remove();
-        closeButton = null;
         restoreBackground();
         const trigger =
           donationTriggerRef.current === "mobile" ||
@@ -223,6 +222,7 @@ export default function Navbar({ content, donationContent, locale }: NavbarProps
         iframe !== activeIframe
       ) {
         activeIframe = iframe;
+        setHasDonationStarted(true);
         isAseelPendingRef.current = false;
         clearPendingTimeout();
         iframe.title = donationContent.title;
@@ -233,18 +233,7 @@ export default function Navbar({ content, donationContent, locale }: NavbarProps
         skeleton?.setAttribute("aria-hidden", "true");
         skeleton?.setAttribute("tabindex", "-1");
 
-        // Keep a keyboard-accessible exit available while the remote frame loads.
-        closeButton?.remove();
-        closeButton = document.createElement("button");
-        closeButton.type = "button";
-        closeButton.textContent = "×";
-        closeButton.setAttribute("aria-label", donationContent.closeLabel);
-        closeButton.className = "fixed right-4 top-4 z-[10000] inline-flex h-11 w-11 items-center justify-center border-2 border-stone-950 bg-white text-2xl font-black text-stone-950 outline-none hover:bg-stone-100 focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-4";
-        closeButton.addEventListener("click", closePopup);
-        wrapper.appendChild(closeButton);
-
         // Exclude the entire popup ancestry, including for nested insertion.
-        // Attach the exit before making any application content inert.
         let popupBranch: HTMLElement = wrapper;
         while (popupBranch.parentElement) {
           for (const sibling of popupBranch.parentElement.children) {
@@ -256,7 +245,7 @@ export default function Navbar({ content, donationContent, locale }: NavbarProps
           if (popupBranch.parentElement === document.body) break;
           popupBranch = popupBranch.parentElement;
         }
-        closeButton.focus();
+        iframe.focus();
       }
     }
 
@@ -291,7 +280,7 @@ export default function Navbar({ content, donationContent, locale }: NavbarProps
     const popupSelector = "#aidos-donation-iframe, #aidos-iframe-wrapper";
     const observer = new MutationObserver((records) => {
       if (
-        (activeIframe && (!activeIframe.isConnected || !closeButton?.isConnected)) ||
+        (activeIframe && !activeIframe.isConnected) ||
         records.some((record) =>
           [...record.addedNodes, ...record.removedNodes].some((node) =>
             node instanceof Element &&
@@ -317,10 +306,9 @@ export default function Navbar({ content, donationContent, locale }: NavbarProps
       document.removeEventListener("load", handleScriptLoad, true);
       document.removeEventListener("error", handleScriptError, true);
       document.removeEventListener("keydown", handlePopupKeyDown);
-      closeButton?.remove();
       restoreBackground();
     };
-  }, [donationContent.closeLabel, donationContent.title]);
+  }, [donationContent.title]);
 
   function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key === "Escape" && isOpen) {
@@ -329,8 +317,9 @@ export default function Navbar({ content, donationContent, locale }: NavbarProps
     }
   }
 
-  function handleDonationOpen(trigger: "desktop" | "mobile") {
+  function handleDonationOpen(trigger: "desktop" | "mobile" | "prompt") {
     donationTriggerRef.current = trigger;
+    setHasDonationStarted(true);
     setIsOpen(false);
 
     if (hasAseelFailedRef.current) {
@@ -357,7 +346,10 @@ export default function Navbar({ content, donationContent, locale }: NavbarProps
   function handleDonationClose() {
     setIsDonationOpen(false);
     window.requestAnimationFrame(() => {
-      if (donationTriggerRef.current === "mobile") {
+      if (
+        donationTriggerRef.current === "mobile" ||
+        !desktopDonationButtonRef.current?.getClientRects().length
+      ) {
         menuButtonRef.current?.focus();
         return;
       }
@@ -538,6 +530,18 @@ export default function Navbar({ content, donationContent, locale }: NavbarProps
         content={donationContent}
         isOpen={isDonationOpen}
         onClose={handleDonationClose}
+      />
+      <DonationPrompt
+        content={donationPromptContent}
+        donationStarted={hasDonationStarted || isDonationOpen}
+        onDonate={() => handleDonationOpen("prompt")}
+        onDismiss={() => {
+          if (desktopDonationButtonRef.current?.getClientRects().length) {
+            desktopDonationButtonRef.current.focus();
+          } else {
+            menuButtonRef.current?.focus();
+          }
+        }}
       />
     </>
   );
