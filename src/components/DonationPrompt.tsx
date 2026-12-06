@@ -1,20 +1,20 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import AseelCampaignCard from "@/components/AseelCampaignCard";
+import { aseelCampaignCardConfig } from "@/content/aseel";
 import { donationPromptDelayMs } from "@/lib/donation-prompt";
 import type { DonationPromptContent } from "@/types/donationPrompt";
 
 type DonationPromptProps = {
   content: DonationPromptContent;
   donationStarted: boolean;
-  onDonate: () => void;
   onDismiss: () => void;
 };
 
 export default function DonationPrompt({
   content,
   donationStarted,
-  onDonate,
   onDismiss,
 }: DonationPromptProps) {
   const [isVisible, setIsVisible] = useState(false);
@@ -44,7 +44,7 @@ export default function DonationPrompt({
       ref={promptRef}
       aria-labelledby={headingId}
       aria-describedby={descriptionId}
-      className="nakfe-donation-prompt fixed z-40 border border-stone-300 border-t-4 border-t-red-700 bg-[#f7f1e8] p-5 text-stone-950 shadow-xl shadow-stone-950/15"
+      className="nakfe-donation-prompt fixed z-40 border-t-4 border-t-red-700 bg-[#f7f1e8] text-stone-950 ring-1 ring-stone-300 shadow-xl shadow-stone-950/15"
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.stopPropagation();
@@ -60,25 +60,18 @@ export default function DonationPrompt({
       >
         <span aria-hidden="true">×</span>
       </button>
-      <p className="pr-10 text-[0.65rem] font-black uppercase tracking-[0.16em] text-red-700">
-        {content.eyebrow}
-      </p>
-      <h2 id={headingId} className="mt-3 pr-6 text-xl font-black leading-tight tracking-[-0.035em]">
-        {content.title}
-      </h2>
-      <p id={descriptionId} className="mt-2 text-sm leading-6 text-stone-700">
-        {content.description}
-      </p>
-      <button
-        type="button"
-        onClick={() => {
-          setIsVisible(false);
-          onDonate();
-        }}
-        className="mt-4 inline-flex min-h-11 w-full items-center justify-center bg-red-700 px-5 text-xs font-black uppercase tracking-[0.12em] text-white outline-none transition duration-200 hover:bg-red-800 focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-4 active:translate-y-0.5 motion-reduce:transition-none motion-reduce:active:translate-y-0"
-      >
-        {content.donateLabel}
-      </button>
+      <div className="p-5">
+        <p className="pr-10 text-[0.65rem] font-black uppercase tracking-[0.16em] text-red-700">
+          {content.eyebrow}
+        </p>
+        <h2 id={headingId} className="mt-3 pr-6 text-xl font-black leading-tight tracking-[-0.035em]">
+          {content.title}
+        </h2>
+        <p id={descriptionId} className="mt-2 text-sm leading-6 text-stone-700">
+          {content.description}
+        </p>
+      </div>
+      <AseelCampaignCard config={aseelCampaignCardConfig} />
     </aside>
   );
 }

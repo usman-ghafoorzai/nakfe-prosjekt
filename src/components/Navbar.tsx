@@ -534,7 +534,6 @@ export default function Navbar({ content, donationContent, donationPromptContent
       <DonationPrompt
         content={donationPromptContent}
         donationStarted={hasDonationStarted || isDonationOpen}
-        onDonate={() => handleDonationOpen("prompt")}
         onDismiss={() => {
           if (desktopDonationButtonRef.current?.getClientRects().length) {
             desktopDonationButtonRef.current.focus();

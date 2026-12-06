@@ -12,13 +12,17 @@ function compile(path) {
 const settings = { exports: {} };
 vm.runInNewContext(compile("../src/lib/donation-prompt.ts"), settings);
 const compiled = compile("../src/components/DonationPrompt.tsx");
+const campaignSettings = { exports: {}, require() { throw new Error("Unexpected runtime dependency"); } };
+vm.runInNewContext(compile("../src/content/aseel.ts"), campaignSettings);
+const campaignConfig = campaignSettings.exports.aseelCampaignCardConfig;
+function CampaignCard() {}
 
 // Exercise component callbacks with controlled hooks and timers. Each mount
 // represents a fresh page load, without adding a browser-test dependency.
 function mount() {
   const slots = [];
   const timers = new Map();
-  let cursor = 0, time = 0, nextTimer = 0, donations = 0;
+  let cursor = 0, time = 0, nextTimer = 0;
   let effects = [];
   const react = {
     useState(initial) {
@@ -55,6 +59,8 @@ function mount() {
       if (name === "react") return react;
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
       if (name === "@/lib/donation-prompt") return settings.exports;
+      if (name === "@/components/AseelCampaignCard") return { default: CampaignCard };
+      if (name === "@/content/aseel") return { aseelCampaignCardConfig: campaignConfig };
       throw new Error(`Unexpected dependency ${name}`);
     },
   };
@@ -64,7 +70,7 @@ function mount() {
       cursor = 0;
       effects = [];
       const result = context.exports.default({
-        content: {}, donationStarted, onDonate() { donations++; }, onDismiss() {},
+        content: {}, donationStarted, onDismiss() {},
       });
       if (runEffects) effects.forEach(effect => effect());
       return result;
@@ -76,7 +82,6 @@ function mount() {
       }
     },
     unmount() { slots.forEach(slot => slot?.cleanup?.()); },
-    get donations() { return donations; },
     get pendingTimers() { return timers.size; },
   };
 }
@@ -98,10 +103,12 @@ for (const action of ["close", "donate", "ignore"]) {
     page.advance(5_000);
     const buttons = page.render().props.children.filter(child => child.type === "button");
     if (action !== "ignore") {
-      buttons[action === "close" ? 0 : 1].props.onClick();
-      assert.equal(page.render(), null);
+      if (action === "close") buttons[0].props.onClick();
+      // Native AidOS opening is reflected by Navbar's existing donation state.
+      assert.equal(page.render(action === "donate"), null);
+      page.advance(60_000);
+      assert.equal(page.render(action === "donate"), null);
     }
-    if (action === "donate") assert.equal(page.donations, 1);
     page.unmount();
     const refreshed = mount();
     assert.equal(refreshed.render(), null);
@@ -109,6 +116,19 @@ for (const action of ["close", "donate", "ignore"]) {
     assert.equal(refreshed.render().type, "aside");
   });
 }
+
+test("the prompt contains the real embed configuration and only one dismiss button", () => {
+  const page = mount();
+  page.render();
+  page.advance(5_000);
+  const children = page.render().props.children;
+  assert.equal(children.filter(child => child.type === "button").length, 1);
+  const cards = children.filter(child => child.type === CampaignCard);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].props.config, campaignConfig);
+  assert.equal(campaignConfig.widgetId, "widget_01M95J7278VZAAKSF060RH72WK");
+  assert.equal(campaignConfig.campaignId, "camp_01M72XMPKF7SHCEEB73HMJZ371");
+});
 
 test("starting a donation cancels the timer and hides a visible invitation", () => {
   const page = mount();
