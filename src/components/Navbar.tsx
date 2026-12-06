@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { KeyboardEvent } from "react";
 import { useEffect, useId, useRef, useState } from "react";
-import DonationDialog, { donationDialogId } from "@/components/DonationDialog";
+import DonationDialog from "@/components/DonationDialog";
 import LocaleSwitcher from "@/components/LocaleSwitcher";
 import NavIcon from "@/components/NavIcon";
 import { isNavigationPathCurrent } from "@/lib/navigation";
@@ -24,6 +24,10 @@ const desktopLinkClasses =
 
 const mobileLinkClasses =
   "flex min-h-12 items-center gap-3 border-l-[10px] px-4 py-3 text-base font-black uppercase tracking-[0.08em] outline-none transition duration-200 ease-out focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-red-700 motion-reduce:transition-none";
+
+const aseelCampaignHash = "#?campaign=camp_01M72XMPKF7SHCEEB73HMJZ371";
+// Wait for DOM insertion, not for the cross-origin campaign content to load.
+const aseelPopupTimeoutMs = 30_000;
 
 function getLinkClasses(
   isCurrent: boolean,
@@ -66,6 +70,8 @@ export default function Navbar({ content, donationContent, locale }: NavbarProps
   const headerRef = useRef<HTMLElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const donationTriggerRef = useRef<"desktop" | "mobile">("desktop");
+  const isAseelPendingRef = useRef(false);
+  const hasAseelFailedRef = useRef(false);
   const menuId = useId();
   const visibleNavigationItems = content.items
     .filter((link) => link.showInHeader && link.href !== "/")
@@ -115,14 +121,237 @@ export default function Navbar({ content, donationContent, locale }: NavbarProps
     };
   }, [isOpen]);
 
+  useEffect(() => {
+    let activeIframe: HTMLIFrameElement | null = null;
+    let closeButton: HTMLButtonElement | null = null;
+    let pendingTimeout: number | undefined;
+    const previousInert = new Map<HTMLElement, boolean>();
+
+    function closePopup() {
+      // Use the widget's close handler so URL and scroll cleanup stay in sync.
+      window.postMessage("closeAidOSDonationIframe", window.location.origin);
+    }
+
+    function handlePopupKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape" && activeIframe) {
+        event.preventDefault();
+        closePopup();
+      }
+    }
+
+    function restoreBackground() {
+      previousInert.forEach((inert, element) => {
+        element.inert = inert;
+      });
+      previousInert.clear();
+    }
+
+    function clearPendingTimeout() {
+      window.clearTimeout(pendingTimeout);
+      pendingTimeout = undefined;
+    }
+
+    function activateFallback() {
+      hasAseelFailedRef.current = true;
+      isAseelPendingRef.current = false;
+      clearPendingTimeout();
+      if (window.location.hash === aseelCampaignHash) {
+        window.history.replaceState(
+          window.history.state,
+          "",
+          window.location.pathname + window.location.search,
+        );
+      }
+      closePopup();
+      window.requestAnimationFrame(() => setIsDonationOpen(true));
+    }
+
+    function handlePendingChange() {
+      if (window.location.hash !== aseelCampaignHash) {
+        isAseelPendingRef.current = false;
+        clearPendingTimeout();
+      } else if (isAseelPendingRef.current && pendingTimeout === undefined) {
+        pendingTimeout = window.setTimeout(() => {
+          if (isAseelPendingRef.current && window.location.hash === aseelCampaignHash) {
+            activateFallback();
+          } else {
+            isAseelPendingRef.current = false;
+            clearPendingTimeout();
+          }
+        }, aseelPopupTimeoutMs);
+      }
+    }
+
+    function handlePopupChange() {
+      const iframe = document.getElementById("aidos-donation-iframe");
+      const wrapper = document.getElementById("aidos-iframe-wrapper");
+
+      // A timed-out request stays on the local fallback for this Navbar lifetime.
+      // Remove late provider DOM before it can take focus or cover that dialog.
+      if (hasAseelFailedRef.current && (iframe || wrapper)) {
+        iframe?.remove();
+        wrapper?.remove();
+        closeButton?.remove();
+        closeButton = null;
+        activeIframe = null;
+        restoreBackground();
+        closePopup();
+        return;
+      }
+
+      if (
+        activeIframe &&
+        (!activeIframe.isConnected || !wrapper?.contains(activeIframe) ||
+          !closeButton?.isConnected || closeButton.parentElement !== wrapper)
+      ) {
+        activeIframe = null;
+        closeButton?.remove();
+        closeButton = null;
+        restoreBackground();
+        const trigger =
+          donationTriggerRef.current === "mobile" ||
+          !desktopDonationButtonRef.current?.getClientRects().length
+            ? menuButtonRef.current
+            : desktopDonationButtonRef.current;
+        window.requestAnimationFrame(() => trigger?.focus());
+      }
+
+      if (
+        iframe instanceof HTMLIFrameElement &&
+        wrapper instanceof HTMLElement &&
+        wrapper.contains(iframe) &&
+        iframe !== activeIframe
+      ) {
+        activeIframe = iframe;
+        isAseelPendingRef.current = false;
+        clearPendingTimeout();
+        iframe.title = donationContent.title;
+        wrapper.setAttribute("role", "dialog");
+        wrapper.setAttribute("aria-modal", "true");
+        wrapper.setAttribute("aria-label", donationContent.title);
+        const skeleton = document.getElementById("aidos-skeleton-iframe");
+        skeleton?.setAttribute("aria-hidden", "true");
+        skeleton?.setAttribute("tabindex", "-1");
+
+        // Keep a keyboard-accessible exit available while the remote frame loads.
+        closeButton?.remove();
+        closeButton = document.createElement("button");
+        closeButton.type = "button";
+        closeButton.textContent = "×";
+        closeButton.setAttribute("aria-label", donationContent.closeLabel);
+        closeButton.className = "fixed right-4 top-4 z-[10000] inline-flex h-11 w-11 items-center justify-center border-2 border-stone-950 bg-white text-2xl font-black text-stone-950 outline-none hover:bg-stone-100 focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-4";
+        closeButton.addEventListener("click", closePopup);
+        wrapper.appendChild(closeButton);
+
+        // Exclude the entire popup ancestry, including for nested insertion.
+        // Attach the exit before making any application content inert.
+        let popupBranch: HTMLElement = wrapper;
+        while (popupBranch.parentElement) {
+          for (const sibling of popupBranch.parentElement.children) {
+            if (sibling instanceof HTMLElement && sibling !== popupBranch) {
+              previousInert.set(sibling, sibling.inert);
+              sibling.inert = true;
+            }
+          }
+          if (popupBranch.parentElement === document.body) break;
+          popupBranch = popupBranch.parentElement;
+        }
+        closeButton.focus();
+      }
+    }
+
+    function handleScriptLoad(event: Event) {
+      if (
+        event.target instanceof HTMLScriptElement &&
+        event.target.id === "aseel-widget" &&
+        isAseelPendingRef.current &&
+        !document.getElementById("aidos-donation-iframe") &&
+        window.location.hash === aseelCampaignHash
+      ) {
+        // Aseel's initial scan ignores the hash when a query string exists.
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      }
+    }
+
+    function handleScriptError(event: Event) {
+      if (
+        !(event.target instanceof HTMLScriptElement) ||
+        event.target.id !== "aseel-widget"
+      ) {
+        return;
+      }
+
+      hasAseelFailedRef.current = true;
+
+      if (isAseelPendingRef.current) {
+        activateFallback();
+      }
+    }
+
+    const popupSelector = "#aidos-donation-iframe, #aidos-iframe-wrapper";
+    const observer = new MutationObserver((records) => {
+      if (
+        (activeIframe && (!activeIframe.isConnected || !closeButton?.isConnected)) ||
+        records.some((record) =>
+          [...record.addedNodes, ...record.removedNodes].some((node) =>
+            node instanceof Element &&
+            (node.matches(popupSelector) || node.querySelector(popupSelector)),
+          ),
+        )
+      ) {
+        handlePopupChange();
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener("hashchange", handlePendingChange);
+    document.addEventListener("load", handleScriptLoad, true);
+    document.addEventListener("error", handleScriptError, true);
+    document.addEventListener("keydown", handlePopupKeyDown);
+    handlePopupChange();
+    handlePendingChange();
+
+    return () => {
+      observer.disconnect();
+      clearPendingTimeout();
+      window.removeEventListener("hashchange", handlePendingChange);
+      document.removeEventListener("load", handleScriptLoad, true);
+      document.removeEventListener("error", handleScriptError, true);
+      document.removeEventListener("keydown", handlePopupKeyDown);
+      closeButton?.remove();
+      restoreBackground();
+    };
+  }, [donationContent.closeLabel, donationContent.title]);
+
   function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (event.key === "Escape") setIsOpen(false);
+    if (event.key === "Escape" && isOpen) {
+      setIsOpen(false);
+      menuButtonRef.current?.focus();
+    }
   }
 
   function handleDonationOpen(trigger: "desktop" | "mobile") {
     donationTriggerRef.current = trigger;
     setIsOpen(false);
-    window.requestAnimationFrame(() => setIsDonationOpen(true));
+
+    if (hasAseelFailedRef.current) {
+      window.requestAnimationFrame(() => setIsDonationOpen(true));
+      return;
+    }
+
+    if (isAseelPendingRef.current || document.getElementById("aidos-donation-iframe")) {
+      return;
+    }
+
+    // The mobile trigger becomes hidden when its menu closes.
+    if (trigger === "mobile") menuButtonRef.current?.focus();
+    isAseelPendingRef.current = true;
+
+    if (window.location.hash === aseelCampaignHash) {
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    } else {
+      // Let the native hashchange open the popup; do not also dispatch it.
+      window.location.hash = aseelCampaignHash;
+    }
   }
 
   function handleDonationClose() {
@@ -210,8 +439,6 @@ export default function Navbar({ content, donationContent, locale }: NavbarProps
                 ref={desktopDonationButtonRef}
                 type="button"
                 aria-label={content.donationAction.ariaLabel}
-                aria-controls={donationDialogId}
-                aria-expanded={isDonationOpen}
                 aria-haspopup="dialog"
                 onClick={() => handleDonationOpen("desktop")}
                 className="inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap bg-red-700 px-3.5 text-xs font-black uppercase tracking-[0.09em] text-white outline-none transition duration-200 ease-out hover:bg-red-800 focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-4 active:translate-y-0.5 motion-reduce:transition-none motion-reduce:active:translate-y-0"
@@ -288,8 +515,6 @@ export default function Navbar({ content, donationContent, locale }: NavbarProps
           <button
             type="button"
             aria-label={content.donationAction.ariaLabel}
-            aria-controls={donationDialogId}
-            aria-expanded={isDonationOpen}
             aria-haspopup="dialog"
             tabIndex={isOpen ? undefined : -1}
             onClick={() => handleDonationOpen("mobile")}
