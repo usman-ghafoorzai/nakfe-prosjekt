@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { socialPreviewAlt, socialPreviewImage } from "@/content/socialPreview";
 import { siteContent } from "@/content/site";
 import { siteConfig } from "@/lib/site";
 import type { ContentImage, SeoContent } from "@/types/common";
@@ -28,9 +29,14 @@ function getCanonicalUrl(path?: string) {
   return new URL(normalizeCanonicalPath(path), metadataBase);
 }
 
-function getOpenGraphImage(image: ContentImage | undefined) {
+function getOpenGraphImage(image: ContentImage | undefined, locale: Locale) {
   if (!image) {
-    return undefined;
+    return [{
+      url: new URL(socialPreviewImage.src, metadataBase).toString(),
+      width: socialPreviewImage.width,
+      height: socialPreviewImage.height,
+      alt: socialPreviewAlt[locale],
+    }];
   }
 
   return [
@@ -48,7 +54,7 @@ export function createPageMetadata(
   const titleSuffix = siteContent[options.locale].titleSuffix;
   const title = `${seo.title} - ${titleSuffix}`;
   const canonicalUrl = getCanonicalUrl(options.path);
-  const images = getOpenGraphImage(seo.image);
+  const images = getOpenGraphImage(seo.image, options.locale);
 
   return {
     metadataBase,
@@ -63,6 +69,7 @@ export function createPageMetadata(
       siteName: titleSuffix,
       url: canonicalUrl,
       type: options.type ?? "website",
+      locale: options.locale === "no" ? "nb_NO" : "en_GB",
       ...(images ? { images } : {}),
     },
     twitter: {
