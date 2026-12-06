@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import AseelScripts from "@/components/AseelScripts";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import { PageHeroCarouselProvider } from "@/components/PageHeroCarouselProvider";
@@ -46,6 +47,7 @@ export default async function RootLayout({
             navigationItems={navigation.items}
           />
         </PageHeroCarouselProvider>
+        <AseelScripts />
       </body>
     </html>
   );
