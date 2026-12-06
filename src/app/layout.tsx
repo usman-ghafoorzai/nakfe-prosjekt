@@ -4,6 +4,7 @@ import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import { PageHeroCarouselProvider } from "@/components/PageHeroCarouselProvider";
 import { donationContentByLocale } from "@/content/donation";
+import { donationPromptContentByLocale } from "@/content/donationPrompt";
 import { footerContentByLocale } from "@/content/footer";
 import { navigationContent } from "@/content/navigation";
 import { pageHeroBackgroundImages } from "@/content/pageHeroImages";
@@ -37,6 +38,7 @@ export default async function RootLayout({
           <Navbar
             content={navigation}
             donationContent={donationContentByLocale[locale]}
+            donationPromptContent={donationPromptContentByLocale[locale]}
             locale={locale}
           />
           <main className="flex-1">
